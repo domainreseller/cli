@@ -29,11 +29,16 @@ This guide is generated from the CLI itself, so it matches the installed version
 8. **Retries.** The CLI already retries rate limits (429) and transient errors on reads. Never blindly retry a billable
    command after a timeout or exit code 8: check the result first (e.g. `dna domain info <domain>`).
 9. **Typical flows**
-   - Register: `domain search` -> (`contact create` if needed) -> `domain register --dry-run` -> approval -> `--yes`.
+   - Register: `domain search` -> `contact list` (saved handles; the default is used when `--handle` is left out,
+     the platform nameservers when `--ns` is) -> (`contact create` if there is none; it becomes the default) ->
+     `domain register --dry-run` -> approval -> `--yes`. Ask the user which contact to use when it is not obvious.
    - Renew: `domain renew-check` -> approval -> `domain renew --period N --yes`.
    - Transfer in: `domain transfer-check <domain> <authcode>` -> approval -> `domain transfer --yes` -> `domain transfer-status`.
    - DNS: `dns list`, `dns add --name www --type A --content 192.0.2.1`, then `dns apply` if the domain is not on the platform nameservers.
-   - SSL: `product ssls` -> `ssl initialize` (billable) -> `ssl generate-csr` -> `ssl configure` -> `ssl status` -> `ssl content`.
+   - SSL: `product ssls` -> `ssl initialize` (billable; keep the `certificateId` it returns) -> `ssl generate-csr` ->
+     `ssl configure <certificateId>` -> `ssl status <certificateId>` -> `ssl content <certificateId>`. Commands on an existing certificate take
+     its ID, never the domain name: look it up with `ssl list <domain>`. Renew with `ssl renew <certificateId>` (billable), then
+     configure the new certificate it returns. Do not buy again with `ssl initialize` to renew.
 
 ## Exit codes
 
@@ -46,7 +51,7 @@ This guide is generated from the CLI itself, so it matches the installed version
 | 4 | not_found | The resource does not exist |
 | 5 | rejected | The API rejected the request (validation error or business rule) |
 | 6 | rate_limited | Rate limited even after automatic retries |
-| 7 | server | API server error (5xx); may be transient |
+| 7 | server | API server error (5xx, or an internal error the API sent with another status); 5xx may be transient |
 | 8 | network | Network failure or timeout |
 | 9 | confirmation_required | Billable/destructive operation needs --yes (or was declined at the prompt) |
 | 10 | read_only | Blocked because read-only mode is on |
@@ -58,6 +63,7 @@ Error JSON (stderr): `{"error":{"kind","code","message","status","fields","hint"
 | command | safety | what it does |
 |---|---|---|
 | `dna account get` | read | Show the reseller account and its TRY/USD balances |
+| `dna account profile` | read | Show the reseller profile (name, group, currency, status, MCP access) |
 | `dna account transactions` | read | List balance transactions (charges, refunds, deposits) |
 | `dna contact create` | write | Create a reusable contact handle |
 | `dna contact get <handle>` | read | Show a contact handle and its verification state |
@@ -111,16 +117,20 @@ Error JSON (stderr): `{"error":{"kind","code","message","status","fields","hint"
 | `dna product list` | read | List products |
 | `dna product ssls` | read | List SSL certificate products with prices |
 | `dna product tlds` | read | List TLDs with prices, periods, rules and required attributes |
-| `dna ssl approvers <domain>` | read | List e-mail addresses allowed for e-mail validation |
+| `dna ssl approvers [domain]` | read | List e-mail addresses allowed for e-mail validation |
 | `dna ssl check-csr` | read | Decode a CSR and show its subject |
-| `dna ssl configure <domain>` | write | Submit CSR, validation method and contact for issuance |
-| `dna ssl content <domain>` | read | Download the issued certificate and chain (PEM) |
+| `dna ssl configure <certificate-id>` | write | Submit CSR, validation method and contact for issuance |
+| `dna ssl content <certificate-id>` | read | Download the issued certificate and chain (PEM) |
 | `dna ssl generate-csr <domain>` | read | Generate a CSR and private key |
-| `dna ssl get <domain>` | read | Show certificate details (subscription, configuration, contacts) |
+| `dna ssl get <certificate-id>` | read | Show certificate details (subscription, configuration, contacts) |
 | `dna ssl initialize <domain>` | billable | Buy an SSL certificate package for a domain (charges balance) |
-| `dna ssl reissue <domain>` | write | Reissue a certificate with a new CSR/key or approver |
-| `dna ssl revoke <domain>` | destructive | Revoke a certificate (irreversible) |
-| `dna ssl status <domain>` | read | Refresh and show certificate status |
+| `dna ssl list [domain]` | read | List your certificates and their IDs |
+| `dna ssl reissue <certificate-id>` | write | Reissue a certificate with a new CSR/key or approver |
+| `dna ssl renew <certificate-id>` | billable | Renew a certificate for another year (charges balance) |
+| `dna ssl revoke <certificate-id>` | destructive | Revoke a certificate (irreversible) |
+| `dna ssl status <certificate-id>` | read | Refresh and show certificate status |
 
+Contact book (on this computer, the API cannot list handles): `dna contact list [--scan]`, `dna contact default [handle]`,
+`dna contact forget <handle>`.
 Other commands: `dna auth login|status|logout`, `dna config show|use|set`, `dna api <path>` (raw request),
 `dna schema [op]`, `dna enums [name]`, `dna doctor`, `dna mcp serve` (MCP server), `dna version`.

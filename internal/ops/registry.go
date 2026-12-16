@@ -64,12 +64,12 @@ func Lookup(name string) (*Operation, bool) {
 // Groups returns the top-level command groups with a one-line description.
 func Groups() map[string]string {
 	return map[string]string{
-		"account": "Reseller account: balance and transactions",
+		"account": "Reseller account: profile, balance and transactions",
 		"contact": "Contact handles (registrant, admin, tech, billing)",
 		"domain":  "Search, register, renew, transfer and manage domains",
 		"dns":     "DNS zone records of domains on the platform nameservers",
 		"dnssec":  "DNSSEC (DS records) of domains",
-		"ssl":     "SSL certificates: buy, configure, issue, reissue, revoke",
+		"ssl":     "SSL certificates: buy, configure, issue, renew, reissue, revoke",
 		"hosting": "Web hosting packages and services",
 		"order":   "Orders",
 		"product": "Product catalogue and prices (TLDs, SSL, products)",
@@ -77,6 +77,12 @@ func Groups() map[string]string {
 }
 
 var domainArg = []string{"domainName"}
+
+// certArg addresses an existing certificate. A domain can have several
+// certificates, so the API takes the certificate's ID and nothing else.
+var certArg = []string{"certificateId"}
+
+const certificateIDHelp = "Certificate ID (GUID) from `dna ssl initialize`, `dna ssl renew` or `dna ssl list`"
 
 // contactFields mirrors the API's contact validation (create and update):
 // every field except company name, fax and disclose flag is required.
@@ -89,9 +95,9 @@ var contactFields = map[string]Field{
 	"contact.city":             {Required: true, Help: "City"},
 	"contact.state":            {Required: true, Help: "State or province"},
 	"contact.postalCode":       {Required: true, Help: "Postal code"},
-	"contact.country":          {Required: true, Help: "2-letter ISO country code, e.g. TR, US"},
-	"contact.phoneCountryCode": {Required: true, Help: "Country calling code, digits only without +, e.g. 90"},
-	"contact.phone":            {Required: true, Help: "Phone number, digits only"},
+	"contact.country":          {Required: true, Help: "2-letter ISO country code, e.g. TR, US (on the command line: taken from a +code phone when only one country uses it)"},
+	"contact.phoneCountryCode": {Required: true, Help: "Country calling code, digits only without +, e.g. 90 (on the command line: not needed when --phone starts with +)"},
+	"contact.phone":            {Required: true, Help: "Phone number, digits only (on the command line also +90 555 123 45 67, split for you)"},
 	"contact.discloseFlag":     {Help: "Publish the contact in WHOIS (unset keeps the registry default)"},
 }
 
@@ -104,6 +110,14 @@ var registry = []*Operation{
 		Description: "Returns the reseller ID, name, group and the current TRY and USD balances. " +
 			"This is also the cheapest way to verify that credentials work.",
 		Examples: []Example{{"dna account get", "Show balances"}, {"dna account get --jq .usdBalance", "Print only the USD balance"}},
+	},
+	{
+		ID: "account.profile", Method: "GET", Path: "/api/v1/resellers/me", Safety: Read,
+		Summary: "Show the reseller profile (name, group, currency, status, MCP access)",
+		Description: "Returns who the credentials belong to: reseller ID and number, name, company, price group, account currency, " +
+			"status, whether it is a sub-reseller, whether the balance is suspended and whether MCP access is switched on in the reseller panel. " +
+			"For balances use `dna account get`.",
+		Examples: []Example{{"dna account profile", "Show the profile"}, {"dna account profile --jq .isMcpEnabled", "Is MCP access switched on?"}},
 	},
 	{
 		ID: "account.transactions", Method: "GET", Path: "/api/v1/deposit/transactions", Safety: Read,
@@ -134,10 +148,16 @@ var registry = []*Operation{
 		ID: "contact.create", Method: "POST", Path: "/api/v1/contacts", Safety: Write,
 		Summary: "Create a reusable contact handle",
 		Description: "Creates a contact and returns its handle, which `dna domain register --handle` accepts. " +
-			"country is a 2-letter ISO code; phone and phoneCountryCode are digits only (e.g. 90 and 5551234567).",
-		Flatten:  map[string]string{"contact": ""},
-		Fields:   contactFields,
-		Examples: []Example{{`dna contact create --first-name Ada --last-name Lovelace --email ada@example.com --address "1 Example St" --city Istanbul --state Istanbul --country TR --postal-code 34000 --phone-country-code 90 --phone 5551234567`, ""}},
+			"country is a 2-letter ISO code; phone and phoneCountryCode are digits only (e.g. 90 and 5551234567).\n\n" +
+			"On the command line dna saves the new handle on this computer (`dna contact list`) and, when there is no default contact yet, " +
+			"makes it the default that `dna domain register` uses without --handle. At a terminal it asks for the details you leave out, " +
+			"and --phone takes the full number (+90 555 123 45 67).",
+		Flatten: map[string]string{"contact": ""},
+		Fields:  contactFields,
+		Examples: []Example{
+			{"dna contact create", "At a terminal: dna asks for each detail"},
+			{`dna contact create --first-name Ada --last-name Lovelace --email ada@example.com --phone "+90 555 123 45 67" --address "1 Example St" --city Istanbul --state Istanbul --postal-code 34000`, "Country TR and code 90 come from the phone"},
+		},
 	},
 	{
 		ID: "contact.update", Method: "PUT", Path: "/api/v1/contacts/{handleCode}", Safety: Write, Args: []string{"handleCode"},
@@ -201,15 +221,19 @@ var registry = []*Operation{
 		ID: "domain.register", Method: "POST", Path: "/api/v1/domains/register", Safety: Billable, Args: domainArg,
 		Summary: "Register a domain using existing contact handles (charges balance)",
 		Description: "Registers the domain for --period years with the given nameservers and contact handles. " +
-			"Check availability and price first with `dna domain search`. Some TLDs need --tld-attributes (see `dna product tlds --filter-text <tld>`).",
+			"Check availability and price first with `dna domain search`. Some TLDs need --tld-attributes (see `dna product tlds --filter-text <tld>`).\n\n" +
+			"On the command line --handle and --ns may be left out: dna then uses your default contact (`dna contact default`) for all four roles " +
+			"and the platform nameservers (tr.apiname.com, eu.apiname.com). At a terminal without a default contact, dna lets you pick one, " +
+			"find the ones on your domains or create one on the spot.",
 		Fields: map[string]Field{
 			"period":        {Help: "Registration period in years (1-10)"},
-			"nameServers":   {Flag: "ns", Split: true, Help: "Nameserver host names (repeat or comma separate; at least 2 usually required)"},
+			"nameServers":   {Flag: "ns", Split: true, Help: "Nameserver host names (repeat or comma separate; at least 2 usually required; command line default: the platform nameservers)"},
 			"handles":       {Help: `Contact handles as JSON: [{"contactType":"Registrant","handle":"DNA-1"},...]`},
 			"tldAttributes": {Flag: "tld-attribute", Help: "Registry-specific attribute"},
 		},
 		Converters: []Converter{handleConverter("handles")},
 		Examples: []Example{
+			{"dna domain register example.com --period 2 --dry-run", "Your default contact and the platform nameservers"},
 			{"dna domain register example.com --period 1 --ns ns1.example.net --ns ns2.example.net --handle DNA-12345 --yes", "Same handle for all four roles"},
 			{"dna domain register example.com --ns ns1.example.net,ns2.example.net --handle Registrant=DNA-1 --handle Admin=DNA-2 --handle Tech=DNA-2 --handle Billing=DNA-2 --dry-run", "Preview the request"},
 		},
@@ -466,6 +490,18 @@ var registry = []*Operation{
 
 	// ------------------------------------------------------------------ ssl
 	{
+		ID: "ssl.list", Method: "GET", Path: "/api/v1/ssls", Safety: Read, Args: domainArg,
+		Summary: "List your certificates and their IDs",
+		Description: "Newest first. A domain can have several certificates (a renewal next to the certificate it renews, cancelled ones), " +
+			"so every command that works on an existing certificate takes its certificateId. This is where to look it up.",
+		Fields:  map[string]Field{"domainName": {Optional: true, Help: "Only certificates of this domain (a wildcard matches with and without `*.`)"}},
+		Columns: []string{"certificateId", "domainName", "packageCode", "status", "isIssued", "subscriptionExpiresAt"},
+		Examples: []Example{
+			{"dna ssl list", "Every certificate"},
+			{"dna ssl list example.com --jq '.items[].certificateId'", "The certificate IDs of one domain"},
+		},
+	},
+	{
 		ID: "ssl.generate-csr", Method: "POST", Path: "/api/v1/ssls/generate-csr", Safety: Read, Args: domainArg,
 		Summary:     "Generate a CSR and private key",
 		Description: "Returns a CSR and its private key. Store the private key safely: it is needed to install the certificate.",
@@ -480,17 +516,30 @@ var registry = []*Operation{
 	},
 	{
 		ID: "ssl.initialize", Method: "POST", Path: "/api/v1/ssls/initialize", Safety: Billable, Args: domainArg,
-		Summary:     "Buy an SSL certificate package for a domain (charges balance)",
-		Description: "Find package codes with `dna product ssls`. Then run `dna ssl configure`.",
-		Fields:      map[string]Field{"domainName": {Required: true}, "packageCode": {Required: true, Help: "SSL product code from `dna product ssls`"}},
+		Summary: "Buy an SSL certificate package for a domain (charges balance)",
+		Description: "Find package codes with `dna product ssls`. Keep the certificateId from the response: every later command needs it. " +
+			"Then run `dna ssl configure` within 15 days. To renew a certificate use `dna ssl renew`, not a second purchase.",
+		Fields:   map[string]Field{"domainName": {Required: true}, "packageCode": {Required: true, Help: "SSL product code from `dna product ssls`"}},
+		Examples: []Example{{"dna ssl initialize example.com --package-code positivessl --dry-run", "Preview the purchase"}},
 	},
 	{
-		ID: "ssl.configure", Method: "PUT", Path: "/api/v1/ssls/configure", Safety: Write, Args: domainArg,
+		ID: "ssl.renew", Method: "POST", Path: "/api/v1/ssls/renew", Safety: Billable, Args: certArg, Prepare: prepareCertificateID,
+		Summary: "Renew a certificate for another year (charges balance)",
+		Description: "Opens a new order linked to the certificate and charges the renewal price. The response carries the certificateId of the " +
+			"new certificate: configure that one with `dna ssl configure`. The old certificate stays valid until it expires and becomes Renewed " +
+			"once the new one is active. Renewal opens 30 days before the subscription ends. Repeating the command while the renewal is still " +
+			"waiting for configuration returns the same renewal and does not charge again.",
+		Fields:   map[string]Field{"certificateId": {Help: "ID of the certificate to renew, from `dna ssl list`"}},
+		Examples: []Example{{"dna ssl renew 3fa85f64-5717-4562-b3fc-2c963f66afa6 --dry-run", "Preview the renewal"}},
+	},
+	{
+		ID: "ssl.configure", Method: "PUT", Path: "/api/v1/ssls/configure", Safety: Write, Args: certArg, Prepare: prepareCertificateID,
 		Summary: "Submit CSR, validation method and contact for issuance",
-		Description: "approverMail, authenticationType and webServerType are required for SSL packages. List valid approver addresses with " +
-			"`dna ssl approvers`. Then poll `dna ssl status` until the certificate is issued.",
+		Description: "The common name of the CSR must match the certificate's domain. approverMail, authenticationType and webServerType are " +
+			"required for SSL packages. List valid approver addresses with `dna ssl approvers`. Then poll `dna ssl status` until the certificate is issued.",
 		Flatten: map[string]string{"contact": "contact-"},
 		Fields: map[string]Field{
+			"certificateId":      {Help: certificateIDHelp},
 			"csr":                {File: true, Help: "PEM-encoded CSR"},
 			"privateKey":         {File: true, Help: "PEM-encoded private key (optional when the CSR was generated elsewhere)"},
 			"authenticationType": {Help: "Domain validation method"},
@@ -498,34 +547,53 @@ var registry = []*Operation{
 			"sanList":            {Help: "Additional names, comma separated"},
 			"wildcardList":       {Help: "Wildcard names, comma separated"},
 		},
-		Examples: []Example{{"dna ssl configure example.com --csr @example.csr --approver-mail admin@example.com --authentication-type Email --web-server-type Apache --body @ssl-contact.json", ""}},
+		Examples: []Example{{"dna ssl configure 3fa85f64-5717-4562-b3fc-2c963f66afa6 --csr @example.csr --approver-mail admin@example.com --authentication-type Email --web-server-type Apache --body @ssl-contact.json", ""}},
 	},
 	{
-		ID: "ssl.status", Method: "PUT", Path: "/api/v1/ssls/check-status", Safety: Read, Idempotent: true, Args: domainArg,
+		ID: "ssl.status", Method: "PUT", Path: "/api/v1/ssls/check-status", Safety: Read, Idempotent: true, Args: certArg, Prepare: prepareCertificateID,
 		Summary: "Refresh and show certificate status",
+		Fields:  map[string]Field{"certificateId": {Help: certificateIDHelp}},
 	},
 	{
-		ID: "ssl.get", Method: "GET", Path: "/api/v1/ssls/certificate", Safety: Read, Args: domainArg,
+		ID: "ssl.get", Method: "GET", Path: "/api/v1/ssls/certificate", Safety: Read, Args: certArg, Prepare: prepareCertificateID,
 		Summary: "Show certificate details (subscription, configuration, contacts)",
+		Fields:  map[string]Field{"certificateId": {Help: certificateIDHelp}},
 	},
 	{
-		ID: "ssl.content", Method: "GET", Path: "/api/v1/ssls/certificate-content", Safety: Read, Args: domainArg,
+		ID: "ssl.content", Method: "GET", Path: "/api/v1/ssls/certificate-content", Safety: Read, Args: certArg, Prepare: prepareCertificateID,
 		Summary:  "Download the issued certificate and chain (PEM)",
-		Examples: []Example{{"dna ssl content example.com --jq .certificate > example.crt", ""}},
+		Fields:   map[string]Field{"certificateId": {Help: certificateIDHelp}},
+		Examples: []Example{{"dna ssl content 3fa85f64-5717-4562-b3fc-2c963f66afa6 --jq .certificate > example.crt", ""}},
 	},
 	{
-		ID: "ssl.reissue", Method: "POST", Path: "/api/v1/ssls/reissue", Safety: Write, Args: domainArg,
+		ID: "ssl.reissue", Method: "POST", Path: "/api/v1/ssls/reissue", Safety: Write, Args: certArg, Prepare: prepareCertificateID,
 		Summary: "Reissue a certificate with a new CSR/key or approver",
-		Fields:  map[string]Field{"csr": {File: true, Help: "PEM-encoded CSR"}, "privateKey": {File: true, Help: "PEM-encoded private key"}},
+		Fields: map[string]Field{
+			"certificateId": {Help: certificateIDHelp},
+			"csr":           {File: true, Help: "PEM-encoded CSR"},
+			"privateKey":    {File: true, Help: "PEM-encoded private key"},
+		},
 	},
 	{
-		ID: "ssl.approvers", Method: "GET", Path: "/api/v1/ssls/approvers", Safety: Read, Args: domainArg,
+		ID: "ssl.approvers", Method: "GET", Path: "/api/v1/ssls/approvers", Safety: Read, Args: domainArg, Prepare: prepareApprovers,
 		Summary: "List e-mail addresses allowed for e-mail validation",
+		Description: "For a certificate you already bought, pass its certificateId. Before buying, pass the domain name and the package code " +
+			"you are about to buy.",
+		Fields: map[string]Field{
+			"certificateId": {Help: "Certificate ID of an existing certificate (its domain and package are used)"},
+			"domainName":    {Optional: true, Help: "Domain you are about to buy a certificate for (needs --package-code)"},
+			"packageCode":   {Help: "SSL product code you are about to buy, from `dna product ssls`"},
+		},
 		Columns: []string{"mails"},
+		Examples: []Example{
+			{"dna ssl approvers --certificate-id 3fa85f64-5717-4562-b3fc-2c963f66afa6", "For a certificate you bought"},
+			{"dna ssl approvers example.com --package-code positivessl", "Before buying"},
+		},
 	},
 	{
-		ID: "ssl.revoke", Method: "DELETE", Path: "/api/v1/ssls/revoke", Safety: Destructive, Args: domainArg,
+		ID: "ssl.revoke", Method: "DELETE", Path: "/api/v1/ssls/revoke", Safety: Destructive, Args: certArg, Prepare: prepareCertificateID,
 		Summary: "Revoke a certificate (irreversible)",
+		Fields:  map[string]Field{"certificateId": {Help: certificateIDHelp}},
 	},
 
 	// ------------------------------------------------------------------ hosting

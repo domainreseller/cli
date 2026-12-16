@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-16
+
 ### Added
 
 - `domain search` and `domain bulk-search` warn on stderr when the API prices a domain in another currency than

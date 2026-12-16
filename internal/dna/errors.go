@@ -24,7 +24,7 @@ const (
 	KindValidation  ErrorKind = "validation"   // the API rejected the input or a business rule failed
 	KindConflict    ErrorKind = "conflict"     // state conflict
 	KindRateLimited ErrorKind = "rate_limited" // too many requests (retry after RetryAfter)
-	KindServer      ErrorKind = "server"       // 5xx; may be transient
+	KindServer      ErrorKind = "server"       // 5xx, or an internal error sent with another status
 	KindUnknown     ErrorKind = "unknown"
 )
 
@@ -62,15 +62,19 @@ func (e *APIError) Error() string {
 	return sb.String()
 }
 
-// internalErrorCode is the API's generic "An internal error has occurred"
-// code. The API sometimes sends it with a 404 status, which must not be read
-// as "resource does not exist".
-const internalErrorCode = "Dna.DomainService:General:10001"
+// internalErrorCode is the suffix of the platform's generic "An internal error
+// has occurred" code (for example Dna.DomainService:General:10001). The API
+// sometimes sends it with a 404, so it must not be read as "not found".
+const internalErrorCode = ":General:10001"
+
+// IsInternal reports whether the API reported an internal error, whatever
+// the HTTP status.
+func (e *APIError) IsInternal() bool { return strings.HasSuffix(e.Code, internalErrorCode) }
 
 // Kind classifies the error.
 func (e *APIError) Kind() ErrorKind {
 	switch {
-	case e.Code == internalErrorCode:
+	case e.IsInternal():
 		return KindServer
 	case e.StatusCode == http.StatusUnauthorized, e.StatusCode == http.StatusFound, e.StatusCode == http.StatusMovedPermanently:
 		return KindAuth
@@ -93,6 +97,8 @@ func (e *APIError) Kind() ErrorKind {
 // Retryable reports whether repeating the same request later may succeed.
 func (e *APIError) Retryable() bool {
 	k := e.Kind()
+	// An internal error sent with a 4xx status comes from the data behind the
+	// request, not from a passing outage: repeating it gives the same answer.
 	return k == KindRateLimited || (k == KindServer && e.StatusCode >= 500 && e.StatusCode != http.StatusNotImplemented)
 }
 
@@ -118,6 +124,13 @@ func (e *APIError) Hint() string {
 			return "Fix the listed fields and retry. `dna schema <operation>` shows every field and its constraints."
 		}
 	case KindServer:
+		if e.StatusCode < 500 {
+			h := "The API reported an internal error, not a problem with your input; retrying gives the same result. Contact support"
+			if e.CorrelationID != "" {
+				h += " and quote correlation id " + e.CorrelationID
+			}
+			return h + "."
+		}
 		if e.CorrelationID != "" {
 			return "Server-side failure. If it persists, contact support and quote correlation id " + e.CorrelationID + "."
 		}

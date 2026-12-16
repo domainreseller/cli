@@ -13,7 +13,7 @@ Exit codes are part of the CLI's contract and do not change between minor versio
 | 4 | not_found | resource not found | wrong handle, order code |
 | 5 | rejected | the API refused the request | validation failure, business rule (domain locked, not renewable, insufficient balance, …) |
 | 6 | rate_limited | still rate limited after automatic retries | burst of requests |
-| 7 | server | API server error (5xx) | registry or backend failure, may be transient |
+| 7 | server | API server error (5xx, or an internal error the API sent with another status) | registry or backend failure, may be transient; see `General:10001` below |
 | 8 | network | network failure or timeout | DNS, TLS, proxy, connection reset |
 | 9 | confirmation_required | billable/destructive command without `--yes` in a non-interactive session, or declined at the prompt | |
 | 10 | read_only | blocked by read-only mode | `--read-only`, `DNA_READ_ONLY`, read-only profile |
@@ -67,6 +67,11 @@ message, the API code and HTTP status, the fields to fix and the suggested next 
 API error codes look like `Dna.DomainService:Domain:10007`. They come from the platform's error catalogue and identify
 the exact reason (domain not found, TLD not supported, …), so branch on them rather than on the message text.
 
+`…:General:10001` ("An internal error has occurred") is the platform's generic internal error. The API sometimes sends
+it with HTTP 404, for example on `domain info` for a domain whose data the backend cannot read. dna reports it as
+`kind: server` (exit 7) whatever the status, so it is not mistaken for a missing resource. With a 4xx status it is
+`retryable: false`: the same request gives the same answer, so contact support with the correlation id.
+
 ## Troubleshooting
 
 | symptom | what to check |
@@ -76,5 +81,6 @@ the exact reason (domain not found, TLD not supported, …), so branch on them r
 | exit 9 in a script or agent | expected for billable/destructive commands; add `--yes` after review, or `--dry-run` first |
 | exit 8 on a billable command | the request may have reached the API. Check state (`dna domain info <d>`, `dna account transactions`) before retrying |
 | HTTP 5xx with a correlation id | retry later; if it persists, contact support with the correlation id |
+| exit 7, `General:10001` with HTTP 404 on a domain that `dna domain list` shows | the domain exists but the API cannot read its data; contact support with the correlation id |
 | a request feels slow | the soft quota may be delaying it. `-v` shows `quota … delayed Xs`; points recover within minutes |
 | anything else | `dna doctor` checks config, credentials, network and authentication |

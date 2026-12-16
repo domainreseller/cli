@@ -237,6 +237,23 @@ func TestErrorExitCodes(t *testing.T) {
 	if r.code != ExitUsage {
 		t.Errorf("unknown command: exit %d (%s)", r.code, r.stderr)
 	}
+
+	// The API sometimes reports an internal error with a 404: that is a
+	// server failure, not a missing domain, and retrying does not help.
+	api.routes["GET /api/v1/domains/info"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Correlation-Id", "804a4806")
+		w.WriteHeader(404)
+		io.WriteString(w, `{"error":{"code":"Dna.DomainService:General:10001","message":"An internal error has occurred. Please contact the system administrator."}}`)
+	}
+	r = run(t, api, nil, "", "domain", "info", "example.com")
+	if r.code != ExitServer {
+		t.Fatalf("internal error as 404: exit %d (%s)", r.code, r.stderr)
+	}
+	e = decode(t, r.stderr)["error"].(map[string]any)
+	hint, _ := e["hint"].(string)
+	if e["kind"] != "server" || e["retryable"] != false || !strings.Contains(hint, "804a4806") || strings.Contains(hint, "spelling") {
+		t.Errorf("internal error as 404: %v", e)
+	}
 }
 
 func TestBodyFromStdinAndFlagsOverride(t *testing.T) {

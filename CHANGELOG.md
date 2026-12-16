@@ -5,14 +5,7 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
-
-- The API sometimes reports its generic internal error (`…:General:10001`, "An internal error has occurred") with HTTP
-  404, for example on `domain info` for some domains moved over from another account. dna showed it as `not_found`
-  (exit 4) with the hint to check the spelling, although the domain exists. It is now a `server` error (exit 7),
-  `retryable: false` when the status is 4xx, and the hint quotes the correlation id to give to support.
-
-## [1.3.0] - 2026-11-22
+## [1.3.0] - 2026-12-16
 
 ### Changed
 
@@ -36,6 +29,13 @@ All notable changes to this project are documented here. The format follows
 - `account profile` shows the reseller profile: name, company, price group, account currency, status and whether MCP
   access is switched on in the reseller panel.
 - The `AccountCurrency` and `ResellerStatus` enums. dna now covers 67 API operations and exposes 68 MCP tools.
+
+### Fixed
+
+- The API sometimes reports its generic internal error (`…:General:10001`, "An internal error has occurred") with HTTP
+  404, for example on `domain info` for some domains moved over from another account. dna showed it as `not_found`
+  (exit 4) with the hint to check the spelling, although the domain exists. It is now a `server` error (exit 7),
+  `retryable: false` when the status is 4xx, and the hint quotes the correlation id to give to support.
 
 ## [1.2.1] - 2026-11-20
 

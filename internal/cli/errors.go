@@ -41,7 +41,7 @@ var ExitCodes = []struct {
 	{ExitNotFound, "not_found", "The resource does not exist"},
 	{ExitRejected, "rejected", "The API rejected the request (validation error or business rule)"},
 	{ExitRateLimited, "rate_limited", "Rate limited even after automatic retries"},
-	{ExitServer, "server", "API server error (5xx); may be transient"},
+	{ExitServer, "server", "API server error (5xx, or an internal error the API sent with another status); 5xx may be transient"},
 	{ExitNetwork, "network", "Network failure or timeout"},
 	{ExitConfirmation, "confirmation_required", "Billable/destructive operation needs --yes (or was declined at the prompt)"},
 	{ExitPolicy, "read_only", "Blocked because read-only mode is on"},

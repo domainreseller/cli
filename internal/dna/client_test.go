@@ -98,6 +98,7 @@ func TestErrors(t *testing.T) {
 		{"not found", 404, "", "", "HTTP_404", KindNotFound, "not found"},
 		{"domain not found", 404, "application/json", `{"error":{"code":"Dna.DomainService:Domain:10007","message":"The domain name you requested could not be found."}}`, "Dna.DomainService:Domain:10007", KindNotFound, "could not be found"},
 		{"internal error sent as 404", 404, "application/json", `{"error":{"code":"Dna.DomainService:General:10001","message":"An internal error has occurred. Please contact the system administrator."}}`, "Dna.DomainService:General:10001", KindServer, "internal error"},
+		{"internal error from another service", 404, "application/json", `{"error":{"code":"Dna.OtherService:General:10001","message":"An internal error has occurred."}}`, "Dna.OtherService:General:10001", KindServer, "internal error"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

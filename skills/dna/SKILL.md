@@ -51,7 +51,7 @@ This guide is generated from the CLI itself, so it matches the installed version
 | 4 | not_found | The resource does not exist |
 | 5 | rejected | The API rejected the request (validation error or business rule) |
 | 6 | rate_limited | Rate limited even after automatic retries |
-| 7 | server | API server error (5xx); may be transient |
+| 7 | server | API server error (5xx, or an internal error the API sent with another status); 5xx may be transient |
 | 8 | network | Network failure or timeout |
 | 9 | confirmation_required | Billable/destructive operation needs --yes (or was declined at the prompt) |
 | 10 | read_only | Blocked because read-only mode is on |

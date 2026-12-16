@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- `domain search` and `domain bulk-search` warn on stderr when the API prices a domain in another currency than
+  `--currency` asked for: the search endpoints answer in each TLD's own currency (USD for .com, TRY for .com.tr).
+  The JSON on stdout is unchanged. `product tlds --currency` does convert.
 - `.rpm` and `.deb` packages for Linux (amd64 and arm64) in every release. They are named without a version, so
   `releases/latest/download/dna_linux_amd64.rpm` always points at the latest one.
 

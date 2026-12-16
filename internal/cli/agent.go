@@ -116,11 +116,16 @@ This guide is generated from the CLI itself, so it matches the installed version
 8. **Retries.** The CLI already retries rate limits (429) and transient errors on reads. Never blindly retry a billable
    command after a timeout or exit code 8: check the result first (e.g. ` + "`dna domain info <domain>`" + `).
 9. **Typical flows**
-   - Register: ` + "`domain search`" + ` -> (` + "`contact create`" + ` if needed) -> ` + "`domain register --dry-run`" + ` -> approval -> ` + "`--yes`" + `.
+   - Register: ` + "`domain search`" + ` -> ` + "`contact list`" + ` (saved handles; the default is used when ` + "`--handle`" + ` is left out,
+     the platform nameservers when ` + "`--ns`" + ` is) -> (` + "`contact create`" + ` if there is none; it becomes the default) ->
+     ` + "`domain register --dry-run`" + ` -> approval -> ` + "`--yes`" + `. Ask the user which contact to use when it is not obvious.
    - Renew: ` + "`domain renew-check`" + ` -> approval -> ` + "`domain renew --period N --yes`" + `.
    - Transfer in: ` + "`domain transfer-check <domain> <authcode>`" + ` -> approval -> ` + "`domain transfer --yes`" + ` -> ` + "`domain transfer-status`" + `.
    - DNS: ` + "`dns list`" + `, ` + "`dns add --name www --type A --content 192.0.2.1`" + `, then ` + "`dns apply`" + ` if the domain is not on the platform nameservers.
-   - SSL: ` + "`product ssls`" + ` -> ` + "`ssl initialize`" + ` (billable) -> ` + "`ssl generate-csr`" + ` -> ` + "`ssl configure`" + ` -> ` + "`ssl status`" + ` -> ` + "`ssl content`" + `.
+   - SSL: ` + "`product ssls`" + ` -> ` + "`ssl initialize`" + ` (billable; keep the ` + "`certificateId`" + ` it returns) -> ` + "`ssl generate-csr`" + ` ->
+     ` + "`ssl configure <certificateId>`" + ` -> ` + "`ssl status <certificateId>`" + ` -> ` + "`ssl content <certificateId>`" + `. Commands on an existing certificate take
+     its ID, never the domain name: look it up with ` + "`ssl list <domain>`" + `. Renew with ` + "`ssl renew <certificateId>`" + ` (billable), then
+     configure the new certificate it returns. Do not buy again with ` + "`ssl initialize`" + ` to renew.
 
 ## Exit codes
 
@@ -141,14 +146,13 @@ Error JSON (stderr): ` + "`{\"error\":{\"kind\",\"code\",\"message\",\"status\",
 	for _, op := range ops.All() {
 		cmd := "dna " + strings.Join(op.CommandPath(), " ")
 		for _, arg := range op.Args {
-			cmd += " <" + argName(strings.TrimSuffix(arg, "...")) + ">"
-			if strings.HasSuffix(arg, "...") {
-				cmd += "..."
-			}
+			cmd += " " + argUsage(op, arg)
 		}
 		fmt.Fprintf(&b, "| `%s` | %s | %s |\n", cmd, op.Safety, op.Summary)
 	}
 	b.WriteString(`
+Contact book (on this computer, the API cannot list handles): ` + "`dna contact list [--scan]`" + `, ` + "`dna contact default [handle]`" + `,
+` + "`dna contact forget <handle>`" + `.
 Other commands: ` + "`dna auth login|status|logout`" + `, ` + "`dna config show|use|set`" + `, ` + "`dna api <path>`" + ` (raw request),
 ` + "`dna schema [op]`" + `, ` + "`dna enums [name]`" + `, ` + "`dna doctor`" + `, ` + "`dna mcp serve`" + ` (MCP server), ` + "`dna version`" + `.
 `)

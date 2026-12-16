@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -21,6 +23,15 @@ func testShell(t *testing.T, api *fakeAPI, width int) *shell {
 	if api != nil {
 		env["DNA_BASE_URL"] = api.srv.URL
 	}
+	// the same programs on every machine: dna at a short path, no agents
+	old := lookPath
+	lookPath = func(name string) (string, error) {
+		if name == "dna" {
+			return "/usr/local/bin/dna", nil
+		}
+		return "", exec.ErrNotFound
+	}
+	t.Cleanup(func() { lookPath = old })
 	a := &App{Getenv: func(k string) string { return env[k] }, Build: BuildInfo{Version: "1.2.0"},
 		StdinTTY: true, StdoutTTY: true, StderrTTY: true, Width: width}
 	s := newShell(a)
@@ -285,8 +296,14 @@ func TestShellLiveQuery(t *testing.T) {
 	if got := liveNames("acme.io"); got[0] != "acme.io" || strings.Contains(strings.Join(got[1:], " "), "acme.io") || len(got) > 8 {
 		t.Errorf("liveNames = %v", got)
 	}
-	if got := searchArgs("acme"); got[1] != "bulk-search" || got[2] != "acme.com" {
-		t.Errorf("searchArgs = %v", got)
+	if got := strings.Join(searchArgs("Acme"), " "); got != "domain search acme.com" {
+		t.Errorf("searchArgs(acme) = %v, want the .com alone", got)
+	}
+	if got := strings.Join(searchArgs("acme.io"), " "); got != "domain search acme.io" {
+		t.Errorf("searchArgs(acme.io) = %v", got)
+	}
+	if got := compareArgs("acme"); got[1] != "bulk-search" || got[2] != "acme.com" || len(got) != 2+len(popularTLDs) {
+		t.Errorf("compareArgs = %v", got)
 	}
 }
 
@@ -363,6 +380,41 @@ func TestShellDNSForm(t *testing.T) {
 	}
 }
 
+// On a narrow terminal no line may be wider than the screen: a wrapped line
+// breaks the redraw of the whole shell.
+func TestShellNarrowNeverWraps(t *testing.T) {
+	api := newFakeAPI(t)
+	api.json("GET /api/v1/domains", listJSON)
+	s := testShell(t, api, 46)
+	check := func(where string) {
+		t.Helper()
+		for _, l := range strings.Split(s.View(), "\n") {
+			if w := len([]rune(ansiStrip(l))); w > 45 {
+				t.Errorf("%s: line of %d cells: %s", where, w, ansiStrip(l))
+			}
+		}
+	}
+	check("home")
+	for _, line := range strings.Split(ansiStrip(s.welcome()), "\n") {
+		if len([]rune(line)) > 45 {
+			t.Errorf("welcome line too wide: %s", line)
+		}
+	}
+	s.push(s.registerForm("brandname.net", "11.49 USD", s.contacts()))
+	check("register form")
+	s.pop()
+	feed(s, s.agentPicker())
+	keys(s, "enter")
+	check("agent setup")
+	if got := confirmValue([]any{map[string]any{"contactType": "Registrant", "handle": "DNA-1"}, map[string]any{"contactType": "Admin", "handle": "DNA-1"},
+		map[string]any{"contactType": "Tech", "handle": "DNA-1"}, map[string]any{"contactType": "Billing", "handle": "DNA-1"}}); got != "DNA-1 (all roles)" {
+		t.Errorf("confirmValue(handles) = %q", got)
+	}
+	if got := confirmValue([]any{"ns1.example.net", "ns2.example.net"}); got != "ns1.example.net, ns2.example.net" {
+		t.Errorf("confirmValue(list) = %q", got)
+	}
+}
+
 func TestShellRunsCommands(t *testing.T) {
 	api := newFakeAPI(t)
 	api.json("GET /api/v1/deposit/accounts/me", `{"resellerName":"Acme","resellerGroupName":"Gold","usdBalance":5,"tryBalance":7}`)
@@ -381,5 +433,64 @@ func TestShellRunsCommands(t *testing.T) {
 	}
 	if _, err := splitWords(`say "unterminated`); err == nil {
 		t.Error("unterminated quote accepted")
+	}
+}
+
+func TestMenuLabelsFitNarrow(t *testing.T) {
+	s := newShell(&App{Getenv: func(string) string { return "" }})
+	m := &menu{items: []menuItem{{label: "Short", desc: "first description"}, {label: "A very long label that would push everything", desc: "second description"}}}
+	for _, l := range m.view(s, 50) {
+		if strings.Contains(l, "Short") && !strings.Contains(l, "first descr") {
+			t.Errorf("a long label pushed the description off: %q", l)
+		}
+	}
+}
+
+// A name typed without an extension and Enter checks its .com alone: one
+// quick search, not all popular extensions (slow registries hold those).
+func TestShellEnterOnNameChecksCom(t *testing.T) {
+	api := newFakeAPI(t)
+	api.json("POST /api/v1/domains/search", `{"success":true,"info":{"domainName":"zqxw.com","status":"AVAILABLE","price":11.99,"currency":"USD","period":1}}`)
+	s := testShell(t, api, 100)
+	feed(s, s.submit("zqxw"))
+	var paths []string
+	for _, r := range api.all() {
+		paths = append(paths, r.Method+" "+r.Path+" "+r.Body)
+	}
+	got := strings.Join(paths, "\n")
+	if !strings.Contains(got, `POST /api/v1/domains/search {"domainName":"zqxw.com"}`) || strings.Contains(got, "bulk-search") {
+		t.Errorf("enter on a bare name should search the .com only, requests:\n%s", got)
+	}
+}
+
+// The live list shows the first name as soon as it answers, then the rest.
+func TestShellLiveQuickFirstName(t *testing.T) {
+	s := testShell(t, nil, 100)
+	s.in.SetValue("acme")
+	s.onInputChange()
+	seq := s.live.seq
+	s.live.busy = true
+	com := []map[string]any{{"domainName": "acme.com", "status": "AVAILABLE", "price": 11.99, "currency": "USD"}}
+	all := append(com, map[string]any{"domainName": "acme.net", "status": "NOTAVAILABLE"})
+
+	s.onLiveResult(liveResultMsg{seq: seq, query: "acme", results: com, partial: true})
+	if v := screen(s); !strings.Contains(v, "✓ acme.com") || !strings.Contains(v, "checking the other extensions") {
+		t.Errorf("the quick .com answer should show while the rest load:\n%s", v)
+	}
+	s.onLiveResult(liveResultMsg{seq: seq, query: "acme", results: all})
+	s.onLiveResult(liveResultMsg{seq: seq, query: "acme", results: com, partial: true}) // late: ignored
+	if len(s.live.results) != 2 || s.live.busy {
+		t.Errorf("the full list should replace the quick answer and stay, got %d results busy=%v", len(s.live.results), s.live.busy)
+	}
+	if v := screen(s); !strings.Contains(v, "1 free of 2") || !strings.Contains(v, "enter checks acme.com") {
+		t.Errorf("live view after the full list:\n%s", v)
+	}
+
+	// the bulk search fails after the quick answer: keep the .com
+	s.live.busy = true
+	s.onLiveResult(liveResultMsg{seq: seq, query: "acme", results: com, partial: true})
+	s.onLiveResult(liveResultMsg{seq: seq, query: "acme", err: context.DeadlineExceeded})
+	if v := screen(s); !strings.Contains(v, "✓ acme.com") || !strings.Contains(v, "the other extensions did not answer") {
+		t.Errorf("a failed bulk search should keep the .com answer:\n%s", v)
 	}
 }

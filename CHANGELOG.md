@@ -5,6 +5,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `domain search` and `domain bulk-search` warn on stderr when the API prices a domain in another currency than
+  `--currency` asked for: the search endpoints answer in each TLD's own currency (USD for .com, TRY for .com.tr).
+  The JSON on stdout is unchanged. `product tlds --currency` does convert.
+
 ## [1.3.0] - 2026-12-16
 
 ### Changed
